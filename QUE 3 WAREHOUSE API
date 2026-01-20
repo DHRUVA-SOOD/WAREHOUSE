@@ -1,0 +1,86 @@
+from flask import jsonify
+from datetime import datetime, timedelta
+from sqlalchemy import func
+
+@app.route('/api/companies/<int:company_id>/alerts/low-stock', methods=['GET'])
+def low_stock_alerts(company_id):
+
+    alerts = []
+    total_alerts = 0
+    last_30_days = datetime.utcnow() - timedelta(days=30)
+
+    results = (
+        db.session.query(
+            Product.id,
+            Product.name,
+            Product.sku,
+            Warehouse.id.label("warehouse_id"),
+            Warehouse.name.label("warehouse_name"),
+            Inventory.quantity,
+            ProductType.low_stock_threshold,
+            Supplier.id.label("supplier_id"),
+            Supplier.name.label("supplier_name"),
+            Supplier.contact_email,
+            func.coalesce(func.sum(Sale.quantity), 0).label("monthly_sales")
+        )
+        .join(Inventory, Inventory.product_id == Product.id)
+        .join(Warehouse, Warehouse.id == Inventory.warehouse_id)
+        .join(ProductType, ProductType.id == Product.product_type_id)
+        .join(SupplierProduct, SupplierProduct.product_id == Product.id)
+        .join(Supplier, Supplier.id == SupplierProduct.supplier_id)
+        .outerjoin(
+            Sale,
+            (Sale.product_id == Product.id) &
+            (Sale.sold_at >= last_30_days)
+        )
+        .filter(Warehouse.company_id == company_id)
+        .group_by(Product.id, Warehouse.id)
+        .all()
+    )
+
+    for r in results:
+        if r.quantity >= r.low_stock_threshold:
+            continue
+
+        if r.monthly_sales == 0:
+            continue
+
+        avg_daily_sales = r.monthly_sales / 30
+        days_until_stockout = (
+            int(r.quantity / avg_daily_sales)
+            if avg_daily_sales > 0 else None
+        )
+
+        alerts.append({
+            "product_id": r.id,
+            "product_name": r.name,
+            "sku": r.sku,
+            "warehouse_id": r.warehouse_id,
+            "warehouse_name": r.warehouse_name,
+            "current_stock": r.quantity,
+            "threshold": r.low_stock_threshold,
+            "days_until_stockout": days_until_stockout,
+            "supplier": {
+                "id": r.supplier_id,
+                "name": r.supplier_name,
+                "contact_email": r.contact_email
+            }
+        })
+
+    total_alerts = len(alerts)
+
+    return jsonify({
+        "alerts": alerts,
+        "total_alerts": total_alerts
+    }), 200
+
+
+WHAT I DID 
+ I fetch inventory in warehouse for a company , with product type and its stock compare it with threshold then see its daily sails , calculate its avg and then estimate how long stock will last so that we can contact the supplier 
+
+
+What it does 
+Work for multi warehouse 
+Multiple products 
+Works well with zero sales and missing data 
+ 
