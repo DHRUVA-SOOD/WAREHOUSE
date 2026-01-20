@@ -1,0 +1,63 @@
+from decimal import Decimal
+from flask import request, jsonify
+from sqlalchemy.exc import IntegrityError
+
+@app.route('/api/products', methods=['POST'])
+def create_product():
+    data = request.get_json()
+
+    for field in ['name', 'sku', 'price', 'warehouse_id']:
+        if field not in data:
+            return jsonify({"error": f"{field} missing"}), 400
+
+    try:
+        price = Decimal(str(data['price']))
+        if price < 0:
+            raise ValueError
+    except:
+        return jsonify({"error": "bad price"}), 400
+
+    qty = data.get('initial_quantity', 0)
+    if qty < 0:
+        return jsonify({"error": "bad quantity"}), 400
+
+    try:
+        if Product.query.filter_by(sku=data['sku']).first():
+            return jsonify({"error": "sku exists"}), 409
+
+        product = Product(
+            name=data['name'],
+            sku=data['sku'],
+            price=price
+        )
+
+        db.session.add(product)
+        db.session.flush()
+
+        inventory = Inventory(
+            product_id=product.id,
+            warehouse_id=data['warehouse_id'],
+            quantity=qty
+        )
+
+        db.session.add(inventory)
+        db.session.commit()
+
+        return jsonify({"msg": "created", "id": product.id}), 201
+
+    except IntegrityError:
+        db.session.rollback()
+        return jsonify({"error": "db error"}), 400
+
+    except:
+        db.session.rollback()
+        return jsonify({"error": "server error"}), 500
+
+	WHAT I ADDED 
+INPUT VALIDATION - prevent crash and bad or wrong data 
+SAFE PRICE  - changed price to decimal 
+NEGATIVE VALUE - ensured that price and quantity is not negative
+SKU UNIQUENESS-  ensured sku does not exist prior 
+HTTP STATUS CODE - add 200 for success , 400 for validation error  , 409 sku conflict , 500 server error 
+Removed warehouse_id from product as single product can be there in different warehouse instead i linked it via inventory
+
